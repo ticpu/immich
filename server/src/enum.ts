@@ -489,6 +489,7 @@ export enum MetadataKey {
 
 export enum RouteKey {
   Asset = 'assets',
+  AssetUpload = 'assets/upload',
   User = 'users',
 }
 
@@ -594,6 +595,8 @@ export enum JobName {
   AssetFileMigration = 'AssetFileMigration',
   AssetGenerateThumbnailsQueueAll = 'AssetGenerateThumbnailsQueueAll',
   AssetGenerateThumbnails = 'AssetGenerateThumbnails',
+
+  AssetUploadCleanup = 'AssetUploadCleanup',
 
   AuditLogCleanup = 'AuditLogCleanup',
   AuditTableCleanup = 'AuditTableCleanup',

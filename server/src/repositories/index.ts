@@ -6,6 +6,7 @@ import { ApiKeyRepository } from 'src/repositories/api-key.repository';
 import { AppRepository } from 'src/repositories/app.repository';
 import { AssetEditRepository } from 'src/repositories/asset-edit.repository';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository';
 import { AssetRepository } from 'src/repositories/asset.repository';
 import { AuditRepository } from 'src/repositories/audit.repository';
 import { ConfigRepository } from 'src/repositories/config.repository';
@@ -62,6 +63,7 @@ export const repositories = [
   AssetRepository,
   AssetEditRepository,
   AssetJobRepository,
+  AssetUploadRepository,
   ConfigRepository,
   CronRepository,
   CryptoRepository,

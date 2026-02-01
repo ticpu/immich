@@ -38,6 +38,7 @@ import { AssetMetadataAuditTable } from 'src/schema/tables/asset-metadata-audit.
 import { AssetMetadataTable } from 'src/schema/tables/asset-metadata.table';
 import { AssetOcrTable } from 'src/schema/tables/asset-ocr.table';
 import { AssetTable } from 'src/schema/tables/asset.table';
+import { AssetUploadTable } from 'src/schema/tables/asset-upload.table';
 import { AuditTable } from 'src/schema/tables/audit.table';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table';
 import { GeodataPlacesTable } from 'src/schema/tables/geodata-places.table';
@@ -96,6 +97,7 @@ export class ImmichDatabase {
     AssetOcrTable,
     AssetTable,
     AssetFileTable,
+    AssetUploadTable,
     AuditTable,
     AssetExifTable,
     FaceSearchTable,
@@ -187,6 +189,7 @@ export interface DB {
   asset_face_audit: AssetFaceAuditTable;
   asset_file: AssetFileTable;
   asset_metadata: AssetMetadataTable;
+  asset_upload: AssetUploadTable;
   asset_metadata_audit: AssetMetadataAuditTable;
   asset_job_status: AssetJobStatusTable;
   asset_ocr: AssetOcrTable;
