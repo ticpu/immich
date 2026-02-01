@@ -489,7 +489,6 @@ export enum MetadataKey {
 
 export enum RouteKey {
   Asset = 'assets',
-  AssetUpload = 'assets/upload',
   User = 'users',
 }
 
