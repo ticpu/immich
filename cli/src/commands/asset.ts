@@ -16,8 +16,10 @@ import { Matcher, watch as watchFs } from 'chokidar';
 import { MultiBar, Presets, SingleBar } from 'cli-progress';
 import { chunk } from 'lodash-es';
 import micromatch from 'micromatch';
-import { Stats, createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 import path, { basename } from 'node:path';
 import { Queue } from 'src/queue';
 import { BaseOptions, Batcher, authenticate, crawl, sha1 } from 'src/utils';
@@ -45,6 +47,7 @@ export interface UploadOptionsDto {
   progress?: boolean;
   watch?: boolean;
   jsonOutput?: boolean;
+  chunkSize?: number;
 }
 
 class UploadFile extends File {
@@ -65,8 +68,8 @@ class UploadFile extends File {
 }
 
 const uploadBatch = async (files: string[], options: UploadOptionsDto) => {
-  const { newFiles, duplicates } = await checkForDuplicates(files, options);
-  const newAssets = await uploadFiles(newFiles, options);
+  const { newFiles, duplicates, checksumMap } = await checkForDuplicates(files, options);
+  const newAssets = await uploadFiles(newFiles, options, checksumMap);
   if (options.jsonOutput) {
     console.log(JSON.stringify({ newFiles, duplicates, newAssets }, undefined, 4));
   }
@@ -173,10 +176,10 @@ const scan = async (pathsToCrawl: string[], options: UploadOptionsDto) => {
   return files;
 };
 
-export const checkForDuplicates = async (files: string[], { concurrency, skipHash, progress }: UploadOptionsDto) => {
+export const checkForDuplicates = async (files: string[], { concurrency, skipHash, progress }: UploadOptionsDto): Promise<{ newFiles: string[]; duplicates: Asset[]; checksumMap: Map<string, string> }> => {
   if (skipHash) {
     console.log('Skipping hash check, assuming all files are new');
-    return { newFiles: files, duplicates: [] };
+    return { newFiles: files, duplicates: [], checksumMap: new Map() };
   }
 
   let multiBar: MultiBar | undefined;
@@ -262,13 +265,20 @@ export const checkForDuplicates = async (files: string[], { concurrency, skipHas
     }
   }
 
-  return { newFiles, duplicates };
+  const checksumMap = new Map<string, string>();
+  for (const { id: filepath, checksum } of results) {
+    checksumMap.set(filepath, checksum);
+  }
+
+  return { newFiles, duplicates, checksumMap };
 };
 
 export const uploadFiles = async (
   files: string[],
-  { dryRun, concurrency, progress }: UploadOptionsDto,
+  options: UploadOptionsDto,
+  checksumMap: Map<string, string> = new Map(),
 ): Promise<Asset[]> => {
+  const { dryRun, concurrency, progress } = options;
   if (files.length === 0) {
     console.log('All assets were already uploaded, nothing to do.');
     return [];
@@ -317,7 +327,8 @@ export const uploadFiles = async (
         throw new Error(`Stats not found for ${filepath}`);
       }
 
-      const response = await uploadFile(filepath, stats);
+      const checksum = checksumMap.get(filepath);
+      const response = await uploadFile(filepath, stats, options, checksum);
       newAssets.push({ id: response.id, filepath });
       if (response.status === AssetMediaStatus.Duplicate) {
         duplicateCount++;
@@ -359,14 +370,37 @@ export const uploadFiles = async (
   return newAssets;
 };
 
-const uploadFile = async (input: string, stats: Stats): Promise<AssetMediaResponseDto> => {
+const CHUNKED_UPLOAD_THRESHOLD = 50 * 1024 * 1024; // 50 MB
+const DEFAULT_CHUNK_SIZE = 50 * 1024 * 1024; // 50 MB
+
+const uploadFile = async (
+  input: string,
+  stats: Stats,
+  options?: UploadOptionsDto,
+  cachedChecksum?: string,
+): Promise<AssetMediaResponseDto> => {
+  if (stats.size > CHUNKED_UPLOAD_THRESHOLD) {
+    try {
+      return await uploadFileChunked(input, stats, options, cachedChecksum);
+    } catch (error: any) {
+      if (error?.status === 404 || error?.message?.includes('404')) {
+        console.warn(`Server does not support chunked upload, falling back to single request for ${basename(input)}`);
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  return uploadFileSingle(input, stats);
+};
+
+const uploadFileSingle = async (input: string, stats: Stats): Promise<AssetMediaResponseDto> => {
   const { baseUrl, headers } = defaults;
 
   const assetPath = path.parse(input);
   const noExtension = path.join(assetPath.dir, assetPath.name);
 
   const sidecarsFiles = await Promise.all(
-    // XMP sidecars can come in two filename formats. For a photo named photo.ext, the filenames are photo.ext.xmp and photo.xmp
     [`${noExtension}.xmp`, `${input}.xmp`].map(async (sidecarPath) => {
       try {
         const stats = await stat(sidecarPath);
@@ -403,6 +437,135 @@ const uploadFile = async (input: string, stats: Stats): Promise<AssetMediaRespon
   }
 
   return response.json();
+};
+
+const uploadFileChunked = async (
+  input: string,
+  stats: Stats,
+  options?: UploadOptionsDto,
+  cachedChecksum?: string,
+): Promise<AssetMediaResponseDto> => {
+  const { baseUrl, headers } = defaults;
+  const chunkSize = options?.chunkSize ?? DEFAULT_CHUNK_SIZE;
+
+  const fileChecksum = cachedChecksum ?? await sha1(input);
+
+  // 1. Create session
+  const createResponse = await fetch(`${baseUrl}/assets/upload`, {
+    method: 'post',
+    redirect: 'error',
+    headers: { ...headers as Record<string, string>, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileChecksum,
+      fileSize: stats.size,
+      fileName: basename(input),
+      chunkSize,
+      deviceAssetId: `${basename(input)}-${stats.size}`.replaceAll(/\s+/g, ''),
+      deviceId: 'CLI',
+      fileCreatedAt: stats.mtime.toISOString(),
+      fileModifiedAt: stats.mtime.toISOString(),
+      isFavorite: false,
+    }),
+  });
+
+  if (createResponse.status === 404) {
+    const error = new Error('404');
+    (error as any).status = 404;
+    throw error;
+  }
+
+  if (!createResponse.ok) {
+    throw new Error(await createResponse.text());
+  }
+
+  const session = await createResponse.json() as any;
+
+  // If duplicate, the response has a `status` field
+  if (session.status) {
+    return session as AssetMediaResponseDto;
+  }
+
+  const sessionId = session.id;
+  const chunksExpected = session.chunksExpected as number;
+
+  // P0-4: Cancel session on failure
+  const cancelSession = async () => {
+    try {
+      await fetch(`${baseUrl}/assets/upload/${sessionId}`, {
+        method: 'delete',
+        redirect: 'error',
+        headers: headers as Record<string, string>,
+      });
+    } catch {
+      // best-effort
+    }
+  };
+
+  try {
+    // 2. Upload chunks with streaming body
+    for (let i = 0; i < chunksExpected; i++) {
+      const start = i * chunkSize;
+      const end = Math.min(start + chunkSize, stats.size) - 1;
+      const chunkLength = end - start + 1;
+
+      // First pass: compute checksum
+      const chunkHash = createHash('sha1');
+      for await (const data of createReadStream(input, { start, end })) {
+        chunkHash.update(data);
+      }
+      const chunkChecksum = chunkHash.digest('hex');
+
+      // #8: Stream body directly from file instead of buffering
+      const body = new ReadableStream({
+        start(controller) {
+          const rs = createReadStream(input, { start, end });
+          rs.on('data', (chunk: Buffer) => {
+            controller.enqueue(new Uint8Array(chunk));
+          });
+          rs.on('end', () => {
+            controller.close();
+          });
+          rs.on('error', (err) => {
+            controller.error(err);
+          });
+        },
+      });
+
+      const chunkResponse = await fetch(`${baseUrl}/assets/upload/${sessionId}/chunks/${i}`, {
+        method: 'put',
+        redirect: 'error',
+        headers: {
+          ...headers as Record<string, string>,
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(chunkLength),
+          'x-immich-checksum': chunkChecksum,
+        },
+        body,
+        // @ts-expect-error Node.js fetch duplex option
+        duplex: 'half',
+      });
+
+      if (!chunkResponse.ok) {
+        throw new Error(`Chunk ${i} upload failed: ${await chunkResponse.text()}`);
+      }
+    }
+
+    // 3. Finalize
+    const finalizeResponse = await fetch(`${baseUrl}/assets/upload/${sessionId}/finalize`, {
+      method: 'post',
+      redirect: 'error',
+      headers: headers as Record<string, string>,
+    });
+
+    if (!finalizeResponse.ok) {
+      throw new Error(`Finalize failed: ${await finalizeResponse.text()}`);
+    }
+
+    return finalizeResponse.json();
+  } catch (error) {
+    await cancelSession();
+    throw error;
+  }
 };
 
 const deleteFiles = async (uploaded: Asset[], duplicates: Asset[], options: UploadOptionsDto): Promise<void> => {

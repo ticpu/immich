@@ -80,6 +80,11 @@ program
       'IMMICH_DELETE_DUPLICATES',
     ),
   )
+  .addOption(
+    new Option('--chunk-size <bytes>', 'Chunk size in bytes for chunked upload (default: 50MB)')
+      .env('IMMICH_CHUNK_SIZE')
+      .argParser(Number),
+  )
   .addOption(new Option('--no-progress', 'Hide progress bars').env('IMMICH_PROGRESS_BAR').default(true))
   .addOption(
     new Option('--watch', 'Watch for changes and upload automatically')

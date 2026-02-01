@@ -152,6 +152,7 @@ describe('checkForDuplicates', () => {
         },
       ],
       newFiles: [],
+      checksumMap: new Map([[testFilePath, testFileChecksum]]),
     });
   });
 
@@ -168,6 +169,7 @@ describe('checkForDuplicates', () => {
     await expect(checkForDuplicates([testFilePath], { concurrency: 1 })).resolves.toEqual({
       duplicates: [],
       newFiles: [testFilePath],
+      checksumMap: new Map([[testFilePath, testFileChecksum]]),
     });
   });
 
@@ -188,6 +190,7 @@ describe('checkForDuplicates', () => {
     await expect(checkForDuplicates([testFilePath], { concurrency: 1 })).resolves.toEqual({
       duplicates: [],
       newFiles: [testFilePath],
+      checksumMap: new Map([[testFilePath, testFileChecksum]]),
     });
   });
 
@@ -197,6 +200,7 @@ describe('checkForDuplicates', () => {
     await expect(checkForDuplicates([testFilePath], { concurrency: 1 })).resolves.toEqual({
       duplicates: [],
       newFiles: [],
+      checksumMap: new Map(),
     });
   });
 });
