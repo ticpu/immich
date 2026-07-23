@@ -194,7 +194,7 @@ export class MediaRepository {
       .withIccProfile(options.colorspace);
 
     if (!options.raw) {
-      const { angle, flip, flop } = options.orientation ? ORIENTATION_TO_SHARP_ROTATION[options.orientation] : {};
+      const { angle, flip, flop } = (options.orientation && ORIENTATION_TO_SHARP_ROTATION[options.orientation]) || {};
       pipeline = pipeline.rotate(angle);
       if (flip) {
         pipeline = pipeline.flip();

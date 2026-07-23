@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { AssetFace } from 'src/database';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto';
 import { AssetOcrResponseDto } from 'src/dtos/ocr.dto';
-import { SourceType } from 'src/enum';
+import { Colorspace, ExifOrientation, SourceType } from 'src/enum';
 import { LoggingRepository } from 'src/repositories/logging.repository';
 import { BoundingBox } from 'src/repositories/machine-learning.repository';
 import { MediaRepository } from 'src/repositories/media.repository';
@@ -59,6 +59,17 @@ const buildTestQuadImage = async () => {
   ]);
 
   return image.png().toBuffer();
+};
+
+const decodeWithOrientation = async (sut: MediaRepository, orientation: ExifOrientation) => {
+  const input = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 0, g: 0, b: 0 } } })
+    .png()
+    .toBuffer();
+  return sut['getImageDecodingPipeline'](input, {
+    colorspace: Colorspace.Srgb,
+    processInvalidImages: false,
+    orientation,
+  }).toBuffer();
 };
 
 describe(MediaRepository.name, () => {
@@ -164,6 +175,18 @@ describe(MediaRepository.name, () => {
       expect(await getPixelColor(bufferVertical, 10, 990)).toEqual({ r: 255, g: 0, b: 0 });
       // bottom-right should now be top-right (blue)
       expect(await getPixelColor(bufferVertical, 990, 990)).toEqual({ r: 0, g: 255, b: 0 });
+    });
+  });
+
+  describe('getImageDecodingPipeline (orientation)', () => {
+    it('should apply rotation for a valid orientation', async () => {
+      await expect(decodeWithOrientation(sut, ExifOrientation.Rotate90CW)).resolves.toBeInstanceOf(Buffer);
+    });
+
+    it('should not throw on an out-of-range orientation', async () => {
+      // real EXIF is read as Number(tags.orientation), so values outside the 1-8
+      // enum (e.g. OnePlus DNG writes 9) reach here despite the ExifOrientation type
+      await expect(decodeWithOrientation(sut, 9 as ExifOrientation)).resolves.toBeInstanceOf(Buffer);
     });
   });
 
